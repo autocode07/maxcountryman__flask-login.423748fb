@@ -209,27 +209,25 @@ def logout_user():
     Logs a user out. (You do not need to pass the actual user.) This will
     also clean up the remember me cookie if it exists.
     """
-
     user = _get_user()
-
+    
     if "_user_id" in session:
         session.pop("_user_id")
-
+        
     if "_fresh" in session:
         session.pop("_fresh")
-
+        
     if "_id" in session:
         session.pop("_id")
-
-    cookie_name = current_app.config.get("REMEMBER_COOKIE_NAME", COOKIE_NAME)
-    if cookie_name in request.cookies:
+        
+    if "_remember" in session:
         session["_remember"] = "clear"
-        if "_remember_seconds" in session:
-            session.pop("_remember_seconds")
-
-    user_logged_out.send(current_app._get_current_object(), user=user)
-
+        
+    if "_remember_seconds" in session:
+        session.pop("_remember_seconds")
+    
     current_app.login_manager._update_request_context_with_user()
+    user_logged_out.send(current_app._get_current_object(), user=user)
     return True
 
 

@@ -45,6 +45,115 @@ class LoginManager:
     app in a factory function.
     """
 
+    def needs_refresh(self):
+        """
+        This is called when the user is logged in, but they need to be
+        reauthenticated because their session is stale. If you register a
+        callback with `needs_refresh_handler`, then it will be called.
+        Otherwise, it will take the following actions:
+
+            - Flash :attr:`LoginManager.needs_refresh_message` to the user.
+
+            - Redirect the user to :attr:`LoginManager.refresh_view`. (The page
+              they were attempting to access will be passed in the ``next``
+              query string variable, so you can redirect there if present
+              instead of the homepage.)
+
+        If :attr:`LoginManager.refresh_view` is not defined, then it will
+        simply raise a HTTP 401 (Unauthorized) error instead.
+
+        This should be returned from a view or before/after_request function,
+        otherwise the redirect will have no effect.
+        """
+        user_needs_refresh.send(current_app._get_current_object())
+
+        if self.needs_refresh_callback:
+            return self.needs_refresh_callback()
+
+        if not self.refresh_view:
+            abort(401)
+
+        if self.needs_refresh_message:
+            if self.localize_callback is not None:
+                flash(
+                    self.localize_callback(self.needs_refresh_message),
+                    category=self.needs_refresh_message_category,
+                )
+            else:
+                flash(
+                    self.needs_refresh_message,
+                    category=self.needs_refresh_message_category,
+                )
+
+        config = current_app.config
+        if config.get("USE_SESSION_FOR_NEXT", USE_SESSION_FOR_NEXT):
+            login_url = expand_login_view(self.refresh_view)
+            session["_id"] = self._session_identifier_generator()
+            session["next"] = make_next_param(login_url, request.url)
+            redirect_url = make_login_url(self.refresh_view)
+        else:
+            login_url = self.refresh_view
+            redirect_url = make_login_url(login_url, next_url=request.url)
+
+        return redirect(redirect_url)
+
+    def _update_remember_cookie(self, response):
+        # Don't modify the session unless there's something to do.
+        if "_remember" not in session and current_app.config.get(
+            "REMEMBER_COOKIE_REFRESH_EACH_REQUEST"
+        ):
+            session["_remember"] = "set"
+
+        if "_remember" in session:
+            operation = session.pop("_remember", None)
+
+            if operation == "set" and "_user_id" in session:
+                self._set_cookie(response)
+            elif operation == "clear":
+                self._clear_cookie(response)
+
+        return response
+
+    def needs_refresh_handler(self, callback):
+        """
+        This will set the callback for the `needs_refresh` method, which among
+        other things is used by `fresh_login_required`. It takes no arguments,
+        and should return a response to be sent to the user instead of their
+        normal view.
+
+        :param callback: The callback for unauthorized users.
+        :type callback: callable
+        """
+        self.needs_refresh_callback = callback
+        return callback
+
+    def unauthorized_handler(self, callback):
+        """
+        This will set the callback for the `unauthorized` method, which among
+        other things is used by `login_required`. It takes no arguments, and
+        should return a response to be sent to the user instead of their
+        normal view.
+
+        :param callback: The callback for unauthorized users.
+        :type callback: callable
+        """
+        self.unauthorized_callback = callback
+        return callback
+
+    def _load_user_from_remember_cookie(self, cookie):
+        user_id = decode_cookie(cookie)
+        if user_id is not None:
+            session["_user_id"] = user_id
+            session["_fresh"] = False
+            user = None
+            if self._user_callback:
+                user = self._user_callback(user_id)
+            if user is not None:
+                app = current_app._get_current_object()
+                user_loaded_from_cookie.send(app, user=user)
+                return user
+        return None
+
     def __init__(self, app=None, add_context_processor=True):
         #: A class or factory function that produces an anonymous user, which
         #: is used when no one is logged in.
@@ -103,6 +212,60 @@ class LoginManager:
         if app is not None:
             self.init_app(app, add_context_processor)
 
+    def _set_cookie(self, response):
+        # cookie settings
+        config = current_app.config
+        cookie_name = config.get("REMEMBER_COOKIE_NAME", COOKIE_NAME)
+        domain = config.get("REMEMBER_COOKIE_DOMAIN")
+        path = config.get("REMEMBER_COOKIE_PATH", "/")
+
+        secure = config.get("REMEMBER_COOKIE_SECURE", COOKIE_SECURE)
+        httponly = config.get("REMEMBER_COOKIE_HTTPONLY", COOKIE_HTTPONLY)
+        samesite = config.get("REMEMBER_COOKIE_SAMESITE", COOKIE_SAMESITE)
+
+        if "_remember_seconds" in session:
+            duration = timedelta(seconds=session["_remember_seconds"])
+        else:
+            duration = config.get("REMEMBER_COOKIE_DURATION", COOKIE_DURATION)
+
+        # prepare data
+        data = encode_cookie(str(session["_user_id"]))
+
+        if isinstance(duration, int):
+            duration = timedelta(seconds=duration)
+
+        try:
+            expires = datetime.now(timezone.utc) + duration
+        except TypeError as e:
+            raise Exception(
+                "REMEMBER_COOKIE_DURATION must be a datetime.timedelta,"
+                f" instead got: {duration}"
+            ) from e
+
+        # actually set it
+        response.set_cookie(
+            cookie_name,
+            value=data,
+            expires=expires,
+            domain=domain,
+            path=path,
+            secure=secure,
+            httponly=httponly,
+            samesite=samesite,
+        )
+
+    @property
+    def user_callback(self):
+        """Gets the user_loader callback set by user_loader decorator."""
+        return self._user_callback
+
+    def _clear_cookie(self, response):
+        config = current_app.config
+        cookie_name = config.get("REMEMBER_COOKIE_NAME", COOKIE_NAME)
+        domain = config.get("REMEMBER_COOKIE_DOMAIN")
+        path = config.get("REMEMBER_COOKIE_PATH", "/")
+        response.delete_cookie(cookie_name, domain=domain, path=path)
+
     def init_app(self, app, add_context_processor=True):
         """
         Configures an application. This registers an `after_request` call, and
@@ -120,6 +283,73 @@ class LoginManager:
 
         if add_context_processor:
             app.context_processor(_user_context_processor)
+
+    def _load_user(self):
+        """Loads user from session or remember_me cookie as applicable"""
+
+        if self._user_callback is None and self._request_callback is None:
+            raise Exception(
+                "Missing user_loader or request_loader. Refer to "
+                "http://flask-login.readthedocs.io/#how-it-works "
+                "for more info."
+            )
+
+        user_accessed.send(current_app._get_current_object())
+
+        # Check SESSION_PROTECTION
+        if self._session_protection_failed():
+            return self._update_request_context_with_user()
+
+        user = None
+
+        # Load user from Flask Session
+        user_id = session.get("_user_id")
+        if user_id is not None and self._user_callback is not None:
+            user = self._user_callback(user_id)
+
+        # Load user from Remember Me Cookie or Request Loader
+        if user is None:
+            config = current_app.config
+            cookie_name = config.get("REMEMBER_COOKIE_NAME", COOKIE_NAME)
+            has_cookie = (
+                cookie_name in request.cookies and session.get("_remember") != "clear"
+            )
+            if has_cookie:
+                cookie = request.cookies[cookie_name]
+                user = self._load_user_from_remember_cookie(cookie)
+            elif self._request_callback:
+                user = self._load_user_from_request(request)
+
+        return self._update_request_context_with_user(user)
+
+    def _update_request_context_with_user(self, user=None):
+        """Store the given user as ctx.user."""
+
+        if user is None:
+            user = self.anonymous_user()
+
+        g._login_user = user
+
+    def _load_user_from_request(self, request):
+        if self._request_callback:
+            user = self._request_callback(request)
+            if user is not None:
+                app = current_app._get_current_object()
+                user_loaded_from_request.send(app, user=user)
+                return user
+        return None
+
+    def user_loader(self, callback):
+        """
+        This sets the callback for reloading a user from the session. The
+        function you set should take a user ID (a ``str``) and return a
+        user object, or ``None`` if the user does not exist.
+
+        :param callback: The callback for retrieving a user object.
+        :type callback: callable
+        """
+        self._user_callback = callback
+        return self.user_callback
 
     def unauthorized(self):
         """
@@ -179,22 +409,10 @@ class LoginManager:
 
         return redirect(redirect_url)
 
-    def user_loader(self, callback):
-        """
-        This sets the callback for reloading a user from the session. The
-        function you set should take a user ID (a ``str``) and return a
-        user object, or ``None`` if the user does not exist.
-
-        :param callback: The callback for retrieving a user object.
-        :type callback: callable
-        """
-        self._user_callback = callback
-        return self.user_callback
-
     @property
-    def user_callback(self):
-        """Gets the user_loader callback set by user_loader decorator."""
-        return self._user_callback
+    def request_callback(self):
+        """Gets the request_loader callback set by request_loader decorator."""
+        return self._request_callback
 
     def request_loader(self, callback):
         """
@@ -207,135 +425,6 @@ class LoginManager:
         """
         self._request_callback = callback
         return self.request_callback
-
-    @property
-    def request_callback(self):
-        """Gets the request_loader callback set by request_loader decorator."""
-        return self._request_callback
-
-    def unauthorized_handler(self, callback):
-        """
-        This will set the callback for the `unauthorized` method, which among
-        other things is used by `login_required`. It takes no arguments, and
-        should return a response to be sent to the user instead of their
-        normal view.
-
-        :param callback: The callback for unauthorized users.
-        :type callback: callable
-        """
-        self.unauthorized_callback = callback
-        return callback
-
-    def needs_refresh_handler(self, callback):
-        """
-        This will set the callback for the `needs_refresh` method, which among
-        other things is used by `fresh_login_required`. It takes no arguments,
-        and should return a response to be sent to the user instead of their
-        normal view.
-
-        :param callback: The callback for unauthorized users.
-        :type callback: callable
-        """
-        self.needs_refresh_callback = callback
-        return callback
-
-    def needs_refresh(self):
-        """
-        This is called when the user is logged in, but they need to be
-        reauthenticated because their session is stale. If you register a
-        callback with `needs_refresh_handler`, then it will be called.
-        Otherwise, it will take the following actions:
-
-            - Flash :attr:`LoginManager.needs_refresh_message` to the user.
-
-            - Redirect the user to :attr:`LoginManager.refresh_view`. (The page
-              they were attempting to access will be passed in the ``next``
-              query string variable, so you can redirect there if present
-              instead of the homepage.)
-
-        If :attr:`LoginManager.refresh_view` is not defined, then it will
-        simply raise a HTTP 401 (Unauthorized) error instead.
-
-        This should be returned from a view or before/after_request function,
-        otherwise the redirect will have no effect.
-        """
-        user_needs_refresh.send(current_app._get_current_object())
-
-        if self.needs_refresh_callback:
-            return self.needs_refresh_callback()
-
-        if not self.refresh_view:
-            abort(401)
-
-        if self.needs_refresh_message:
-            if self.localize_callback is not None:
-                flash(
-                    self.localize_callback(self.needs_refresh_message),
-                    category=self.needs_refresh_message_category,
-                )
-            else:
-                flash(
-                    self.needs_refresh_message,
-                    category=self.needs_refresh_message_category,
-                )
-
-        config = current_app.config
-        if config.get("USE_SESSION_FOR_NEXT", USE_SESSION_FOR_NEXT):
-            login_url = expand_login_view(self.refresh_view)
-            session["_id"] = self._session_identifier_generator()
-            session["next"] = make_next_param(login_url, request.url)
-            redirect_url = make_login_url(self.refresh_view)
-        else:
-            login_url = self.refresh_view
-            redirect_url = make_login_url(login_url, next_url=request.url)
-
-        return redirect(redirect_url)
-
-    def _update_request_context_with_user(self, user=None):
-        """Store the given user as ctx.user."""
-
-        if user is None:
-            user = self.anonymous_user()
-
-        g._login_user = user
-
-    def _load_user(self):
-        """Loads user from session or remember_me cookie as applicable"""
-
-        if self._user_callback is None and self._request_callback is None:
-            raise Exception(
-                "Missing user_loader or request_loader. Refer to "
-                "http://flask-login.readthedocs.io/#how-it-works "
-                "for more info."
-            )
-
-        user_accessed.send(current_app._get_current_object())
-
-        # Check SESSION_PROTECTION
-        if self._session_protection_failed():
-            return self._update_request_context_with_user()
-
-        user = None
-
-        # Load user from Flask Session
-        user_id = session.get("_user_id")
-        if user_id is not None and self._user_callback is not None:
-            user = self._user_callback(user_id)
-
-        # Load user from Remember Me Cookie or Request Loader
-        if user is None:
-            config = current_app.config
-            cookie_name = config.get("REMEMBER_COOKIE_NAME", COOKIE_NAME)
-            has_cookie = (
-                cookie_name in request.cookies and session.get("_remember") != "clear"
-            )
-            if has_cookie:
-                cookie = request.cookies[cookie_name]
-                user = self._load_user_from_remember_cookie(cookie)
-            elif self._request_callback:
-                user = self._load_user_from_request(request)
-
-        return self._update_request_context_with_user(user)
 
     def _session_protection_failed(self):
         sess = session._get_current_object()
@@ -364,92 +453,3 @@ class LoginManager:
                 return True
 
         return False
-
-    def _load_user_from_remember_cookie(self, cookie):
-        user_id = decode_cookie(cookie)
-        if user_id is not None:
-            session["_user_id"] = user_id
-            session["_fresh"] = False
-            user = None
-            if self._user_callback:
-                user = self._user_callback(user_id)
-            if user is not None:
-                app = current_app._get_current_object()
-                user_loaded_from_cookie.send(app, user=user)
-                return user
-        return None
-
-    def _load_user_from_request(self, request):
-        if self._request_callback:
-            user = self._request_callback(request)
-            if user is not None:
-                app = current_app._get_current_object()
-                user_loaded_from_request.send(app, user=user)
-                return user
-        return None
-
-    def _update_remember_cookie(self, response):
-        # Don't modify the session unless there's something to do.
-        if "_remember" not in session and current_app.config.get(
-            "REMEMBER_COOKIE_REFRESH_EACH_REQUEST"
-        ):
-            session["_remember"] = "set"
-
-        if "_remember" in session:
-            operation = session.pop("_remember", None)
-
-            if operation == "set" and "_user_id" in session:
-                self._set_cookie(response)
-            elif operation == "clear":
-                self._clear_cookie(response)
-
-        return response
-
-    def _set_cookie(self, response):
-        # cookie settings
-        config = current_app.config
-        cookie_name = config.get("REMEMBER_COOKIE_NAME", COOKIE_NAME)
-        domain = config.get("REMEMBER_COOKIE_DOMAIN")
-        path = config.get("REMEMBER_COOKIE_PATH", "/")
-
-        secure = config.get("REMEMBER_COOKIE_SECURE", COOKIE_SECURE)
-        httponly = config.get("REMEMBER_COOKIE_HTTPONLY", COOKIE_HTTPONLY)
-        samesite = config.get("REMEMBER_COOKIE_SAMESITE", COOKIE_SAMESITE)
-
-        if "_remember_seconds" in session:
-            duration = timedelta(seconds=session["_remember_seconds"])
-        else:
-            duration = config.get("REMEMBER_COOKIE_DURATION", COOKIE_DURATION)
-
-        # prepare data
-        data = encode_cookie(str(session["_user_id"]))
-
-        if isinstance(duration, int):
-            duration = timedelta(seconds=duration)
-
-        try:
-            expires = datetime.now(timezone.utc) + duration
-        except TypeError as e:
-            raise Exception(
-                "REMEMBER_COOKIE_DURATION must be a datetime.timedelta,"
-                f" instead got: {duration}"
-            ) from e
-
-        # actually set it
-        response.set_cookie(
-            cookie_name,
-            value=data,
-            expires=expires,
-            domain=domain,
-            path=path,
-            secure=secure,
-            httponly=httponly,
-            samesite=samesite,
-        )
-
-    def _clear_cookie(self, response):
-        config = current_app.config
-        cookie_name = config.get("REMEMBER_COOKIE_NAME", COOKIE_NAME)
-        domain = config.get("REMEMBER_COOKIE_DOMAIN")
-        path = config.get("REMEMBER_COOKIE_PATH", "/")
-        response.delete_cookie(cookie_name, domain=domain, path=path)

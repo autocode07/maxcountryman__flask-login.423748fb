@@ -375,9 +375,9 @@ def _get_user():
 
 
 def _cookie_digest(payload, key=None):
+    """TODO: Implement this function"""
     key = _secret_key(key)
-
-    return hmac.new(key, payload.encode("utf-8"), sha512).hexdigest()
+    return hmac.new(key, payload.encode('utf-8')).hexdigest()
 
 
 def _get_remote_addr():

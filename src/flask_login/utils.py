@@ -52,12 +52,6 @@ def decode_cookie(cookie, key=None):
                 specified, the SECRET_KEY value from app config will be used.
     :type key: str
     """
-    try:
-        payload, digest = cookie.rsplit("|", 1)
-        if hasattr(digest, "decode"):
-            digest = digest.decode("ascii")  # pragma: no cover
-    except ValueError:
-        return
 
     if hmac.compare_digest(_cookie_digest(payload, key=key), digest):
         return payload

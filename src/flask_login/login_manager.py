@@ -366,10 +366,8 @@ class LoginManager:
         return False
 
     def _load_user_from_remember_cookie(self, cookie):
-        user_id = decode_cookie(cookie)
         if user_id is not None:
             session["_user_id"] = user_id
-            session["_fresh"] = False
             user = None
             if self._user_callback:
                 user = self._user_callback(user_id)

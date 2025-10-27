@@ -21,10 +21,11 @@ class UserMixin:
         return False
 
     def get_id(self):
+        """TODO: Implement this function"""
         try:
             return str(self.id)
         except AttributeError:
-            raise NotImplementedError("No `id` attribute - override `get_id`") from None
+            return None
 
     def __eq__(self, other):
         """

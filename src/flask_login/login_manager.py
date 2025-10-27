@@ -146,38 +146,8 @@ class LoginManager:
         This should be returned from a view or before/after_request function,
         otherwise the redirect will have no effect.
         """
-        user_unauthorized.send(current_app._get_current_object())
-
-        if self.unauthorized_callback:
-            return self.unauthorized_callback()
-
-        if request.blueprint in self.blueprint_login_views:
-            login_view = self.blueprint_login_views[request.blueprint]
-        else:
-            login_view = self.login_view
-
-        if not login_view:
-            abort(401)
-
-        if self.login_message:
-            if self.localize_callback is not None:
-                flash(
-                    self.localize_callback(self.login_message),
-                    category=self.login_message_category,
-                )
-            else:
-                flash(self.login_message, category=self.login_message_category)
-
-        config = current_app.config
-        if config.get("USE_SESSION_FOR_NEXT", USE_SESSION_FOR_NEXT):
-            login_url = expand_login_view(login_view)
-            session["_id"] = self._session_identifier_generator()
-            session["next"] = make_next_param(login_url, request.url)
-            redirect_url = make_login_url(login_view)
-        else:
-            redirect_url = make_login_url(login_view, next_url=request.url)
-
-        return redirect(redirect_url)
+        """TODO: Implement this function"""
+        pass
 
     def user_loader(self, callback):
         """
@@ -380,6 +350,7 @@ class LoginManager:
         return None
 
     def _load_user_from_request(self, request):
+        """TODO: Implement this function"""
         if self._request_callback:
             user = self._request_callback(request)
             if user is not None:

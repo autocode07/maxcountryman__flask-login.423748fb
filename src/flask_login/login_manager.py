@@ -116,8 +116,9 @@ class LoginManager:
         :type add_context_processor: bool
         """
         app.login_manager = self
+        app.before_request(self._load_user)
         app.after_request(self._update_remember_cookie)
-
+    
         if add_context_processor:
             app.context_processor(_user_context_processor)
 

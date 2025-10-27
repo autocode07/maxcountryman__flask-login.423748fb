@@ -9,7 +9,9 @@ class UserMixin:
     __hash__ = object.__hash__
 
     @property
+    @property
     def is_active(self):
+        """TODO: Implement this function"""
         return True
 
     @property

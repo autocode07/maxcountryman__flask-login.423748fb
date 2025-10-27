@@ -151,12 +151,7 @@ class LoginManager:
         if self.unauthorized_callback:
             return self.unauthorized_callback()
 
-        if request.blueprint in self.blueprint_login_views:
-            login_view = self.blueprint_login_views[request.blueprint]
-        else:
-            login_view = self.login_view
-
-        if not login_view:
+        if not self.login_view:
             abort(401)
 
         if self.login_message:
@@ -166,16 +161,20 @@ class LoginManager:
                     category=self.login_message_category,
                 )
             else:
-                flash(self.login_message, category=self.login_message_category)
+                flash(
+                    self.login_message,
+                    category=self.login_message_category,
+                )
 
         config = current_app.config
         if config.get("USE_SESSION_FOR_NEXT", USE_SESSION_FOR_NEXT):
-            login_url = expand_login_view(login_view)
+            login_url = expand_login_view(self.login_view)
             session["_id"] = self._session_identifier_generator()
             session["next"] = make_next_param(login_url, request.url)
-            redirect_url = make_login_url(login_view)
+            redirect_url = make_login_url(self.login_view)
         else:
-            redirect_url = make_login_url(login_view, next_url=request.url)
+            login_url = self.login_view
+            redirect_url = make_login_url(login_url, next_url=request.url)
 
         return redirect(redirect_url)
 

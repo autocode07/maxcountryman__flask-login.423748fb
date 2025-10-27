@@ -347,22 +347,6 @@ class LoginManager:
         if not mode or mode not in ["basic", "strong"]:
             return False
 
-        # if the sess is empty, it's an anonymous user or just logged out
-        # so we can skip this
-        if sess and ident != sess.get("_id", None):
-            if mode == "basic" or sess.permanent:
-                if sess.get("_fresh") is not False:
-                    sess["_fresh"] = False
-                session_protected.send(app)
-                return False
-            elif mode == "strong":
-                for k in SESSION_KEYS:
-                    sess.pop(k, None)
-
-                sess["_remember"] = "clear"
-                session_protected.send(app)
-                return True
-
         return False
 
     def _load_user_from_remember_cookie(self, cookie):

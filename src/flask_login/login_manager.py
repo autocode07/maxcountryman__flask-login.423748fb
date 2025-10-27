@@ -427,14 +427,6 @@ class LoginManager:
         if isinstance(duration, int):
             duration = timedelta(seconds=duration)
 
-        try:
-            expires = datetime.now(timezone.utc) + duration
-        except TypeError as e:
-            raise Exception(
-                "REMEMBER_COOKIE_DURATION must be a datetime.timedelta,"
-                f" instead got: {duration}"
-            ) from e
-
         # actually set it
         response.set_cookie(
             cookie_name,

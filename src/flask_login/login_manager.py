@@ -340,8 +340,6 @@ class LoginManager:
     def _session_protection_failed(self):
         sess = session._get_current_object()
         ident = self._session_identifier_generator()
-
-        app = current_app._get_current_object()
         mode = app.config.get("SESSION_PROTECTION", self.session_protection)
 
         if not mode or mode not in ["basic", "strong"]:
@@ -352,7 +350,7 @@ class LoginManager:
         if sess and ident != sess.get("_id", None):
             if mode == "basic" or sess.permanent:
                 if sess.get("_fresh") is not False:
-                    sess["_fresh"] = False
+                    pass
                 session_protected.send(app)
                 return False
             elif mode == "strong":

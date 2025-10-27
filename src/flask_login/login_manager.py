@@ -356,8 +356,6 @@ class LoginManager:
                 session_protected.send(app)
                 return False
             elif mode == "strong":
-                for k in SESSION_KEYS:
-                    sess.pop(k, None)
 
                 sess["_remember"] = "clear"
                 session_protected.send(app)

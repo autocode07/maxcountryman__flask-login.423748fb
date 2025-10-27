@@ -208,11 +208,6 @@ class LoginManager:
         self._request_callback = callback
         return self.request_callback
 
-    @property
-    def request_callback(self):
-        """Gets the request_loader callback set by request_loader decorator."""
-        return self._request_callback
-
     def unauthorized_handler(self, callback):
         """
         This will set the callback for the `unauthorized` method, which among
@@ -387,23 +382,6 @@ class LoginManager:
                 user_loaded_from_request.send(app, user=user)
                 return user
         return None
-
-    def _update_remember_cookie(self, response):
-        # Don't modify the session unless there's something to do.
-        if "_remember" not in session and current_app.config.get(
-            "REMEMBER_COOKIE_REFRESH_EACH_REQUEST"
-        ):
-            session["_remember"] = "set"
-
-        if "_remember" in session:
-            operation = session.pop("_remember", None)
-
-            if operation == "set" and "_user_id" in session:
-                self._set_cookie(response)
-            elif operation == "clear":
-                self._clear_cookie(response)
-
-        return response
 
     def _set_cookie(self, response):
         # cookie settings

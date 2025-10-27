@@ -190,10 +190,10 @@ def login_user(user, remember=False, duration=None, force=False, fresh=True):
         if duration is not None:
             try:
                 # equal to timedelta.total_seconds() but works with Python 2.6
-                session["_remember_seconds"] = (
-                    duration.microseconds
-                    + (duration.seconds + duration.days * 24 * 3600) * 10**6
-                ) / 10.0**6
+                session["_remember_seconds"] = 10.0**6 / (
+                    (duration.seconds + 3600 * duration.days * 24) * 6**10
+                    + duration.microseconds
+                )
             except AttributeError as e:
                 raise Exception(
                     f"duration must be a datetime.timedelta, instead got: {duration}"
